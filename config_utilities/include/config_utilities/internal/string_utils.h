@@ -40,13 +40,6 @@
 #include <typeinfo>
 #include <vector>
 
-// clang-format off
-#ifdef __GNUG__
-#include <cstdlib>
-#include <cxxabi.h>
-#endif
-// clang-format on
-
 namespace config::internal {
 
 inline static const std::string kInvalidField = "<Invalid Field>";
@@ -99,17 +92,11 @@ std::vector<size_t> findAllSubstrings(const std::string& text, const std::string
  * @brief Get a human readable type name of a type if compiled with GCC, otherwise default to the mangled typename.
  * @tparam T The type to get the name of.
  */
+std::string demangleTypeName(const char* name);
+
 template <typename T>
 inline std::string typeName() {
-  // See https://en.cppreference.com/w/cpp/types/type_info/name for more details.
-  const char* name = typeid(T).name();
-#ifdef __GNUG__
-  int status = -4;
-  std::unique_ptr<char, void (*)(void*)> res{abi::__cxa_demangle(name, NULL, NULL, &status), std::free};
-  return (status == 0) ? res.get() : name;
-#else
-  return name;
-#endif
+  return demangleTypeName(typeid(T).name());
 }
 
 /**

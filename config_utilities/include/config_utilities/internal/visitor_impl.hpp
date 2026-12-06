@@ -64,13 +64,7 @@ MetaData Visitor::setValues(ConfigT& config,
   Visitor visitor(Mode::kSet, name_space, field_name);
   visitor.meta_data.data.reset(node);
   ::config::declare_config(config);
-  if (print_warnings && visitor.meta_data.hasErrors()) {
-    Logger::logWarning(Formatter::formatErrors(visitor.meta_data, "Errors parsing config", Severity::kWarning));
-  }
-
-  if (print_missing && Settings::instance().printing.show_missing && visitor.meta_data.hasMissing()) {
-    Logger::logWarning(Formatter::formatMissing(visitor.meta_data, "Missing fields from config", Severity::kWarning));
-  }
+  visitor.reportParsing(print_warnings, print_missing);
 
   return visitor.meta_data;
 }
@@ -87,9 +81,7 @@ MetaData Visitor::getValues(const ConfigT& config,
   if (Settings::instance().printing.show_defaults) {
     Visitor::getDefaultValues(config, visitor.meta_data);
   }
-  if (print_warnings && visitor.meta_data.hasErrors()) {
-    Logger::logWarning(Formatter::formatErrors(visitor.meta_data, "Errors parsing config", Severity::kWarning));
-  }
+  visitor.reportParsing(print_warnings, false);
 
   return visitor.meta_data;
 }
@@ -101,17 +93,8 @@ MetaData Visitor::getInfo(const ConfigT& config, const std::string& name_space, 
   ::config::declare_config(const_cast<ConfigT&>(config));
   Visitor::getDefaultValues(config, visitor.meta_data);
 
-  // Try to associate check data with the fields by name.
-  visitor.meta_data.performOnAll([](MetaData& data) {
-    for (const auto& check : data.checks) {
-      for (auto& field_info : data.field_infos) {
-        if (field_info.name == check->name()) {
-          field_info.input_info = FieldInputInfo::merge(check->fieldInputInfo(), field_info.input_info);
-          break;
-        }
-      }
-    }
-  });
+  visitor.associateChecks();
+
   return visitor.meta_data;
 }
 
@@ -154,17 +137,10 @@ template <typename T, typename std::enable_if<!isConfig<T>(), bool>::type>
 void Visitor::visitField(T& field, const std::string& field_name, const std::string& unit) {
   auto& visitor = Visitor::instance();
 
-  // record the field that we visited without storing the value
-  // kGet will populate the value field
-  auto& info = visitor.meta_data.field_infos.emplace_back();
-  info.name = field_name;
-  info.unit = unit;
-  info.ns = visitor.additionalNamespace();
+  auto& info = visitor.beginField(field_name, unit);
 
   if (visitor.mode == Visitor::Mode::kSet) {
     std::string error;
-    // This is the input value, stores a reference to the node in the data.
-    info.value = lookupNamespace(visitor.meta_data.data, joinNamespace(visitor.name_space, field_name));
     const auto parsed = YamlParser::fromYaml<T>(info.value, &error);
     if (parsed) {
       field = *parsed;
@@ -177,16 +153,8 @@ void Visitor::visitField(T& field, const std::string& field_name, const std::str
 
   if (visitor.mode == Visitor::Mode::kGet || visitor.mode == Visitor::Mode::kGetInfo) {
     std::string error;
-    // Aggregate the YAML data in the global data.
     auto node = YamlParser::toYaml(field, &error);
-    const std::string ns = joinNamespace(visitor.name_space, field_name);
-    moveDownNamespace(node, ns);
-    mergeYamlNodes(visitor.meta_data.data, node);
-    // Stores a reference to the node in the data.
-    info.value = lookupNamespace(visitor.meta_data.data, ns);
-    if (!error.empty()) {
-      visitor.meta_data.errors.emplace_back(new Warning(field_name, error));
-    }
+    visitor.storeField(info, node, error);
 
     // Get type information if requested.
     if (visitor.mode == Visitor::Mode::kGetInfo) {
@@ -430,37 +398,7 @@ void Visitor::getDefaultValues(const ConfigT& config, MetaData& data) {
   // Get defaults from a default constructed ConfigT.
   const MetaData default_data = Visitor::getDefaults(config);
 
-  // Compare all fields. These should always be in the same order if they are from the same config.
-  for (auto& field_info : data.field_infos) {
-    const auto match = default_data.findMatchingFieldInfo(field_info);
-    if (match) {
-      field_info.default_value = match->value;
-    }
-  }
-
-  // getDefaultTypeParams(data, default_data);
-  // Parse all immediate virtual subconfigs to get their default type params.
-  for (auto& sub_data : data.sub_configs) {
-    const auto match = default_data.findMatchingSubConfig(sub_data);
-    if (sub_data.isVirtualConfig()) {
-      // Find the type param. This should exist.
-      for (auto& field_info : sub_data.field_infos) {
-        if (field_info.name == Settings::instance().factory.type_param_name && field_info.is_meta_field) {
-          if (!match) {
-            field_info.default_value = YAML::Node();  // no default
-          } else {
-            const auto field_match = match->findMatchingFieldInfo(field_info);
-            if (field_match) {
-              field_info.default_value = field_match->value;
-            } else {
-              // NOTE(lschmid): This should never happen.
-              field_info.default_value = YAML::Node();  // no default
-            }
-          }
-        }
-      }
-    }
-  }
+  assignDefaults(data, default_data);
 }
 
 // intentional no-op
