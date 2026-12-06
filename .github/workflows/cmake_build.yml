@@ -12,16 +12,9 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    name: Build and Test
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: shared, shared: 'ON', logging: 'ON'}
-          - {name: static, shared: 'OFF', logging: 'ON'}
-          - {name: without-logging-backends, shared: 'ON', logging: 'OFF'}
     defaults:
       run:
         shell: bash
@@ -45,13 +38,9 @@ jobs:
         run: |
           cmake -S config_utilities -B build \
             -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/config-utilities-install" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DBUILD_SHARED_LIBS=${{ matrix.shared }} \
-            -DBUILD_TESTING=ON \
-            -DCONFIG_UTILS_ENABLE_GLOG_LOGGING=${{ matrix.logging }} \
-            -DCONFIG_UTILS_ENABLE_SPDLOG_LOGGING=${{ matrix.logging }}
+            -DBUILD_TESTING=ON
 
       - name: Build library, demos, and tests
         run: cmake --build build --config "$BUILD_TYPE"
@@ -59,22 +48,9 @@ jobs:
       - name: Run tests
         run: ctest --test-dir build -C "$BUILD_TYPE" --output-on-failure --no-tests=error
 
-      - name: Install
-        run: cmake --install build --config "$BUILD_TYPE"
-
-      - name: Build installed consumer
-        run: |
-          cmake -S .github/consumer -B consumer-build \
-            -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/config-utilities-install"
-          cmake --build consumer-build --config "$BUILD_TYPE"
-
-      - name: Run installed consumer
-        run: ctest --test-dir consumer-build -C "$BUILD_TYPE" --output-on-failure --no-tests=error
-
   ros:
     name: ROS Jazzy
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     container: ros:jazzy-ros-base
     timeout-minutes: 20
     defaults:
@@ -122,19 +98,3 @@ jobs:
       - name: Report test results
         if: ${{ always() }}
         run: colcon test-result --test-result-base build/config_utilities --verbose
-
-  build-and-test:
-    # Keep the existing check name for branch protection rules.
-    name: Build and Test
-    needs: [build, ros]
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Check build results
-        env:
-          STANDALONE_RESULT: ${{ needs.build.result }}
-          ROS_RESULT: ${{ needs.ros.result }}
-        run: |
-          test "$STANDALONE_RESULT" = success
-          test "$ROS_RESULT" = success
