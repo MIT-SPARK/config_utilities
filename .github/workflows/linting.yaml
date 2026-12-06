@@ -1,12 +1,19 @@
 ---
 name: Linting
-on: {push: {}, pull_request: {}}
+on: {push: {}, pull_request: {}, workflow_dispatch: {}}
+
+permissions:
+  contents: read
+
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - name: Dependencies
-        run: sudo apt-get update && sudo apt install pipx
-      - name: Lint
-        run: pipx install pre-commit && cd ${{github.workspace}} && pre-commit run --all-files
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pre-commit
+        run: pipx install pre-commit
+      - name: Lint all files
+        run: pre-commit run --all-files --show-diff-on-failure
