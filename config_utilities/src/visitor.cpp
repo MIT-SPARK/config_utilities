@@ -159,4 +159,87 @@ std::string Visitor::additionalNamespace() const {
   return "";
 }
 
+void Visitor::reportParsing(bool print_warnings, bool print_missing) const {
+  if (print_warnings && meta_data.hasErrors()) {
+    Logger::logWarning(Formatter::formatErrors(meta_data, "Errors parsing config", Severity::kWarning));
+  }
+
+  if (print_missing && Settings::instance().printing.show_missing && meta_data.hasMissing()) {
+    Logger::logWarning(Formatter::formatMissing(meta_data, "Missing fields from config", Severity::kWarning));
+  }
+}
+
+void Visitor::associateChecks() {
+  // Try to associate check data with the fields by name.
+  meta_data.performOnAll([](MetaData& data) {
+    for (const auto& check : data.checks) {
+      for (auto& field_info : data.field_infos) {
+        if (field_info.name == check->name()) {
+          field_info.input_info = FieldInputInfo::merge(check->fieldInputInfo(), field_info.input_info);
+          break;
+        }
+      }
+    }
+  });
+}
+
+void Visitor::assignDefaults(MetaData& data, const MetaData& default_data) {
+  // Compare all fields. These should always be in the same order if they are from the same config.
+  for (auto& field_info : data.field_infos) {
+    const auto match = default_data.findMatchingFieldInfo(field_info);
+    if (match) {
+      field_info.default_value = match->value;
+    }
+  }
+
+  // getDefaultTypeParams(data, default_data);
+  // Parse all immediate virtual subconfigs to get their default type params.
+  for (auto& sub_data : data.sub_configs) {
+    const auto match = default_data.findMatchingSubConfig(sub_data);
+    if (sub_data.isVirtualConfig()) {
+      // Find the type param. This should exist.
+      for (auto& field_info : sub_data.field_infos) {
+        if (field_info.name == Settings::instance().factory.type_param_name && field_info.is_meta_field) {
+          if (!match) {
+            field_info.default_value = YAML::Node();  // no default
+          } else {
+            const auto field_match = match->findMatchingFieldInfo(field_info);
+            if (field_match) {
+              field_info.default_value = field_match->value;
+            } else {
+              // NOTE(lschmid): This should never happen.
+              field_info.default_value = YAML::Node();  // no default
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+FieldInfo& Visitor::beginField(const std::string& field_name, const std::string& unit) {
+  // record the field that we visited without storing the value
+  // kGet will populate the value field
+  auto& info = meta_data.field_infos.emplace_back();
+  info.name = field_name;
+  info.unit = unit;
+  info.ns = additionalNamespace();
+
+  if (mode == Mode::kSet) {
+    info.value = lookupNamespace(meta_data.data, joinNamespace(name_space, field_name));
+  }
+
+  return info;
+}
+
+void Visitor::storeField(FieldInfo& info, YAML::Node& node, const std::string& error) {
+  const auto ns = joinNamespace(name_space, info.name);
+  moveDownNamespace(node, ns);
+  mergeYamlNodes(meta_data.data, node);
+  info.value = lookupNamespace(meta_data.data, ns);
+  if (!error.empty()) {
+    meta_data.errors.emplace_back(new Warning(info.name, error));
+  }
+}
+
 }  // namespace config::internal

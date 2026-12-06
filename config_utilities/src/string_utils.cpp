@@ -36,10 +36,28 @@
 #include "config_utilities/internal/string_utils.h"
 
 #include <algorithm>
+#include <memory>
+
+#ifdef __GNUG__
+#include <cstdlib>
+#include <cxxabi.h>
+#endif
 #include <string>
 #include <vector>
 
 namespace config::internal {
+
+std::string demangleTypeName(const char* name) {
+#ifdef __GNUG__
+  int status = 0;
+  std::unique_ptr<char, void (*)(void*)> result{
+      abi::__cxa_demangle(name, nullptr, nullptr, &status), std::free};
+  return status == 0 ? result.get() : name;
+#else
+  return name;
+#endif
+}
+
 
 std::string printCenter(const std::string& text, int width, char symbol) {
   int first = std::max((width - static_cast<int>(text.length()) - 2) / 2, 0);

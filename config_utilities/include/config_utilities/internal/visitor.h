@@ -195,6 +195,12 @@ struct Visitor {
   // Get the additional namespace with respect to the meta data.
   std::string additionalNamespace() const;
 
+  void reportParsing(bool print_warnings, bool print_missing) const;
+  void associateChecks();
+  static void assignDefaults(MetaData& data, const MetaData& default_data);
+  FieldInfo& beginField(const std::string& field_name, const std::string& unit);
+  void storeField(FieldInfo& info, YAML::Node& node, const std::string& error);
+
   /* Internal data to handle visits. */
   // The messenger data to read from and return eventually.
   MetaData meta_data;
